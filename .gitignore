@@ -6,8 +6,7 @@ node_modules/
 .env.*
 !.env.example
 
-# Agent output and Omega harness state
-runs/
+# Omega harness state (run logs in runs/ are committed)
 .omega/
 
 # Logs and tooling output
