@@ -1,0 +1,40 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build & test outputs
+dist/
+build/
+coverage/
+.next/
+out/
+*.tsbuildinfo
+
+# Environment & secrets (NEVER commit secrets)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.json.key
+*credentials*.json
+
+# Runtime state & logs (curated verified evidence lives under docs/evidence/)
+logs/
+.omega/
+tmp/
+*.tmp
+*.log
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+
+# Sonar & scanner caches
+.scannerwork/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/settings.json
+.idea/
