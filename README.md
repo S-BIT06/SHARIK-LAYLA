@@ -100,47 +100,80 @@ SHARIK-LAYLA intentionally starts with a **modular monolith** for the Coordinato
 ### High-Level Architecture Diagram
 
 ```mermaid
-flowchart LR
-    User["Developer / Scheduler"] -->|"Submit Workflow / Approve PR"| API["Coordinator API (Control Plane)"]
-    UI["Optional Dashboard (Deferred to Phase 5)"] -.->|"Read State & Reports"| API
+flowchart TB
+    User["Developer / Scheduler"]
+    UI["Optional Dashboard (Phase 5)"]
 
-    subgraph ControlPlane["Coordinator & Resilience Core"]
-        API --> WF["Workflow Service & Scheduler"]
-        API --> WReg["Worker Registry & Heartbeat Monitor"]
-        API --> Lease["Lease & Fencing Token Manager"]
-        RC["Recovery Coordinator Loop"] --> Lease
-        RC --> CP["Checkpoint Manager"]
-        RC --> Evt["Event Ledger"]
+    subgraph ControlPlane["Coordinator API & Resilience Core"]
+        direction TB
+        API["Coordinator API (Control Plane)"]
+        subgraph Services["Control Plane & Resilience Modules"]
+            direction LR
+            WF["Workflow Service & Scheduler"]
+            WReg["Worker Registry & Heartbeat Monitor"]
+            Lease["Lease & Fencing Token Manager"]
+            RC["Recovery Coordinator"]
+            CP["Checkpoint Manager"]
+            Evt["Event Ledger"]
+        end
+        API --> WF
+        API --> WReg
+        API --> Lease
+        RC --> Lease
+        RC --> CP
+        RC --> Evt
     end
 
-    WF --> PG[("PostgreSQL (Authoritative State Store)")]
+    PG[("PostgreSQL (Authoritative State Store)")]
+
+    subgraph Workers["Independent Worker Processes (Non-Authoritative)"]
+        direction LR
+        subgraph WorkerA["Worker A (Primary)"]
+            direction TB
+            WA_Loop["Worker Runtime Loop"]
+            WA_Omega["Omega Agents: Planner, Executor, Verifier, Reporter"]
+            WA_Mem["Omega Memory (Scoped)"]
+            WA_Idem["Idempotency Guard"]
+            WA_Loop --> WA_Omega
+            WA_Omega --> WA_Mem
+            WA_Omega --> WA_Idem
+        end
+        subgraph WorkerB["Worker B (Secondary)"]
+            direction TB
+            WB_Loop["Worker Runtime Loop"]
+            WB_Omega["Omega Agents: Planner, Executor, Verifier, Reporter"]
+            WB_Mem["Omega Memory (Scoped)"]
+            WB_Idem["Idempotency Guard"]
+            WB_Loop --> WB_Omega
+            WB_Omega --> WB_Mem
+            WB_Omega --> WB_Idem
+        end
+    end
+
+    subgraph Delivery["Quality & Delivery Pipeline"]
+        direction LR
+        Repo["Target Git Repository"]
+        Quality["Tirion & SonarQube Cloud"]
+        PR["GitHub Draft PR (Human Approval Required)"]
+        Repo -->|"Scan & Remediate"| Quality
+        Quality -->|"Gate Status"| PR
+    end
+
+    User -->|"Submit Workflow"| API
+    UI -.->|"Read State & Reports"| API
+    WF --> PG
     WReg --> PG
     Lease --> PG
     CP --> PG
     Evt --> PG
 
-    subgraph WorkerA["Worker A (Primary Process / Machine)"]
-        WA_Loop["Worker Runtime Loop"] --> WA_Omega["Omega Agent Runtime (Planner / Executor / Verifier / Reporter)"]
-        WA_Omega --> WA_Mem["Omega Memory (Scoped)"]
-        WA_Omega --> WA_Idem["Idempotency Guard"]
-    end
+    API <-->|"Claim, Heartbeat, Checkpoint (fencingToken)"| WA_Loop
+    API <-->|"Claim, Heartbeat, Checkpoint (fencingToken)"| WB_Loop
+    WA_Idem <-->|"Operation Keys"| API
+    WB_Idem <-->|"Operation Keys"| API
 
-    subgraph WorkerB["Worker B (Secondary Process / Machine)"]
-        WB_Loop["Worker Runtime Loop"] --> WB_Omega["Omega Agent Runtime (Planner / Executor / Verifier / Reporter)"]
-        WB_Omega --> WB_Mem["Omega Memory (Scoped)"]
-        WB_Omega --> WB_Idem["Idempotency Guard"]
-    end
-
-    WA_Loop -->|"Claim / Heartbeat / Renew / Checkpoint (fencingToken)"| API
-    WB_Loop -->|"Claim / Heartbeat / Renew / Checkpoint (fencingToken)"| API
-    WA_Idem -->|"Record / Reconcile Operation Key"| API
-    WB_Idem -->|"Record / Reconcile Operation Key"| API
-
-    WA_Omega -->|"Isolated Branch / Patch / Tests"| Repo["Target Git Repository"]
-    WB_Omega -->|"Isolated Branch / Patch / Tests"| Repo
-    Repo -->|"Tirion Remediation & SonarQube Scan"| Quality["SonarQube Cloud & CI Quality Gate"]
-    Quality -->|"Gate Status & Draft PR"| PR["GitHub Pull Request (Human Approval Required)"]
-    PR --> User
+    WA_Omega -->|"Branch, Patch, Tests"| Repo
+    WB_Omega -->|"Branch, Patch, Tests"| Repo
 ```
 
 > **Note on Worker-to-Database Isolation:** The planned design mediates remote worker mutations through the Coordinator API with bearer-token authentication so secondary worker machines do not require direct PostgreSQL credentials exposed over the network.
@@ -175,39 +208,39 @@ sequenceDiagram
     WA->>Coord: Register worker-a
     WB->>Coord: Register worker-b
     WA->>Coord: Claim task
-    Coord->>PG: TX: lock queued task, grant lease (token=101, TTL=30s)
+    Coord->>PG: TX lock queued task, grant lease (token=101, TTL=30s)
     PG-->>Coord: task + lease + fencingToken=101
     Coord-->>WA: Task assigned (token=101)
 
     WA->>Coord: Commit checkpoint v1 (step=1, token=101)
-    Coord->>PG: TX: verify token=101 & active lease, store v1, append event
+    Coord->>PG: TX verify token=101 and active lease, store v1, append event
     PG-->>Coord: Committed (v1)
 
     WA->>Coord: Start external op (opKey, token=101)
     Note over WA: Process crash / SIGKILL / network partition
-    WA--xCoord: Heartbeats & lease renewals stop
+    WA--xCoord: Heartbeats and lease renewals stop
 
-    Coord->>PG: Heartbeat Monitor marks worker-a suspect -> offline
-    Coord->>PG: Recovery TX: expire lease (token=101), validate v1, mark in-flight op uncertain, task -> pending_recovery
+    Coord->>PG: Heartbeat Monitor marks worker-a suspect then offline
+    Coord->>PG: Recovery TX expire lease (token=101), validate v1, mark op uncertain, task to pending_recovery
 
     WB->>Coord: Claim task
-    Coord->>PG: TX: claim pending_recovery, grant lease (token=102, TTL=30s)
+    Coord->>PG: TX claim pending_recovery, grant lease (token=102, TTL=30s)
     PG-->>Coord: task + checkpoint v1 + fencingToken=102
     Coord-->>WB: Task assigned (token=102, resume from v1)
 
     WB->>Coord: Reconcile opKey (token=102)
-    Coord-->>WB: Reconciled status / safe replay or retry
+    Coord-->>WB: Reconciled status (safe replay or retry)
 
     WA->>Coord: Late stale write (checkpoint v2, token=101)
     Coord->>PG: Check token=101 against current token=102
     PG-->>Coord: 0 rows updated (REJECTED)
     Coord->>PG: Append fencing.write_rejected (worker-a, token=101)
-    Coord-->>WA: 409 Conflict (stale fencing token; abort)
+    Coord-->>WA: 409 Conflict - stale fencing token, abort
 
     WB->>Coord: Commit checkpoint v2 (step=2, token=102)
-    Coord->>PG: TX: verify token=102, commit v2
+    Coord->>PG: TX verify token=102, commit v2
     WB->>Coord: Complete task (token=102)
-    Coord->>PG: TX: release lease, task -> succeeded, append task.succeeded
+    Coord->>PG: TX release lease, task to succeeded, append task.succeeded
 ```
 
 ---
