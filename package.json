@@ -1,0 +1,23 @@
+{
+  "name": "sharik-layla",
+  "version": "0.1.0",
+  "description": "Omega agent team for the Night Shift Hackathon: hand off dev tasks overnight.",
+  "private": true,
+  "type": "module",
+  "main": "src/index.js",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/index.js",
+    "test": "node --test",
+    "precoverage": "node -e \"require('node:fs').mkdirSync('coverage', { recursive: true })\"",
+    "coverage": "node --test --experimental-test-coverage --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info"
+  },
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@future-agi/omega-core": "1.4.2",
+    "@future-agi/omega-memory": "1.4.2",
+    "@future-agi/omega-sdk": "1.4.2"
+  }
+}

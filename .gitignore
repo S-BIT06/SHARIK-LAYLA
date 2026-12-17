@@ -1,0 +1,16 @@
+# Dependencies
+node_modules/
+
+# Local secrets and settings
+.env
+.env.*
+!.env.example
+
+# Agent output and Omega harness state
+runs/
+.omega/
+
+# Logs and tooling output
+npm-debug.log*
+coverage/
+.scannerwork/
